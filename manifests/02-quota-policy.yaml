@@ -1,0 +1,19 @@
+# A 100-token-per-hour shared budget on the "quota-test-model" backend.
+# 100 is arbitrary but small enough to exhaust with a handful of requests in a terminal demo.
+apiVersion: aigateway.envoyproxy.io/v1alpha1
+kind: QuotaPolicy
+metadata:
+  name: quota-accuracy-policy
+  namespace: default
+spec:
+  targetRefs:
+    - group: aigateway.envoyproxy.io
+      kind: AIServiceBackend
+      name: quota-accuracy-testupstream
+  perModelQuotas:
+    - modelName: "quota-test-model"
+      quota:
+        mode: Shared
+        defaultBucket:
+          limit: 100
+          duration: "1h"

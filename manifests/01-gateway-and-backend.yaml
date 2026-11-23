@@ -1,0 +1,145 @@
+# Gateway, AIServiceBackend and a fake upstream for the quota-accuracy demo.
+# The upstream is Agent Router's own docker.io/envoyproxy/ai-gateway-testupstream image
+# (used by the project's own quota e2e tests) -- it echoes back whatever response body
+# and "usage" block the request tells it to, via the x-response-body header, so we can
+# control exactly how many tokens each request reports using without needing a real LLM key.
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: quota-accuracy
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: quota-accuracy
+  namespace: default
+spec:
+  gatewayClassName: quota-accuracy
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+  infrastructure:
+    parametersRef:
+      group: gateway.envoyproxy.io
+      kind: EnvoyProxy
+      name: quota-accuracy
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: quota-accuracy
+  namespace: default
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        container:
+          # Clears the large default memory/cpu requirements -- fine for a laptop kind cluster,
+          # not a production setting.
+          resources: {}
+---
+apiVersion: aigateway.envoyproxy.io/v1beta1
+kind: AIGatewayRoute
+metadata:
+  name: quota-test-model
+  namespace: default
+spec:
+  parentRefs:
+    - name: quota-accuracy
+      kind: Gateway
+      group: gateway.networking.k8s.io
+  rules:
+    - matches:
+        - headers:
+            - type: Exact
+              name: x-ai-eg-model
+              value: quota-test-model
+      backendRefs:
+        - name: quota-accuracy-testupstream
+          modelNameOverride: quota-test-model
+  llmRequestCosts:
+    - metadataKey: llm_input_token
+      type: InputToken
+    - metadataKey: llm_output_token
+      type: OutputToken
+    - metadataKey: llm_total_token
+      type: TotalToken
+---
+apiVersion: aigateway.envoyproxy.io/v1beta1
+kind: AIServiceBackend
+metadata:
+  name: quota-accuracy-testupstream
+  namespace: default
+spec:
+  schema:
+    name: OpenAI
+  backendRef:
+    name: quota-accuracy-testupstream
+    kind: Backend
+    group: gateway.envoyproxy.io
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: Backend
+metadata:
+  name: quota-accuracy-testupstream
+  namespace: default
+spec:
+  endpoints:
+    - fqdn:
+        hostname: quota-accuracy-testupstream.default.svc.cluster.local
+        port: 80
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: quota-accuracy-testupstream
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: quota-accuracy-testupstream
+  template:
+    metadata:
+      labels:
+        app: quota-accuracy-testupstream
+    spec:
+      containers:
+        - name: testupstream
+          image: docker.io/envoyproxy/ai-gateway-testupstream:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          env:
+            - name: TESTUPSTREAM_ID
+              value: quota-demo
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 20
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: quota-accuracy-testupstream
+  namespace: default
+spec:
+  selector:
+    app: quota-accuracy-testupstream
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: 8080
+  type: ClusterIP
