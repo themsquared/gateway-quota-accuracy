@@ -14,9 +14,11 @@ If the pre-v1.3.0 off-by-one were still present, the second request would have b
 
 ## The comparison: admission-time vs completion-time charging
 
-Agent Router's `QuotaPolicy` is enforced by a shared gRPC rate-limit service (Redis-backed) that the gateway calls on both the request and the response path — it charges `0` tokens at admission and the real usage once the response completes. That is a different design from [agentgateway's `localRateLimit`](https://webofmike.com/agentgateway-v16-cost-tracking/), which is a gateway-local token bucket that debits at admission time against the *declared* request size, before the upstream call is even made — so a failed upstream call (a dropped connection, a 503) still spends from the bucket, because the bucket was never about what the response actually cost. Agent Router's quota counter isn't charged until the response exists at all, so a failed call charges nothing, but it needs the separate rate-limit service and Redis to do it.
+Agent Router's `QuotaPolicy` is enforced by a shared gRPC rate-limit service (Redis-backed) that the gateway calls on both the request and the response path. It charges `0` tokens at admission and the real usage once the response completes.
 
-Neither design is strictly better: a gateway-local bucket like agentgateway's doesn't need an external rate-limit service and reacts instantly, at the cost of counting failed calls; Agent Router's centralized counter is accurate down to the real response cost, at the cost of an extra network hop and a dependency on Redis staying up.
+I originally wrote this section assuming [agentgateway's `localRateLimit`](https://agentgateway.dev/docs/standalone/latest/documentation/configuration/resiliency/rate-limits/) pre-charges the declared request size at admission. agentgateway's own docs say the opposite is true by default: with `tokenize` unset or `false`, "the number of tokens that are used for the request cannot be calculated. Because of this, the request is always allowed, unless the rate limit is set to 0 tokens," and the real usage is debited only once the response reports it, same as Agent Router's fixed behavior. agentgateway's admission-time charge is opt-in: set `tokenize: true` on the AI backend and agentgateway estimates the token count itself before sending, gates admission on that estimate, then reconciles against the real usage afterward.
+
+Neither design is strictly better. Agent Router's centralized counter needs the separate rate-limit service and Redis to stay up, and admits a request purely on whether the bucket is currently depleted, reserving nothing for requests already in flight. agentgateway's default behavior needs no external service, but the same "reserve nothing" gap exists there too: a burst of concurrent requests can all be admitted before any of them reports its real usage back.
 
 ## Running it
 
@@ -46,4 +48,4 @@ Standalone `kind` cluster, Envoy Gateway v1.10.0, Agent Router v1.3.0, a fake up
 
 - [Agent Router v1.3.0 release notes](https://github.com/theagentrouter/agent-router/releases/tag/v1.3.0)
 - [QuotaPolicy docs](https://theagentrouter.ai/docs/capabilities/traffic/quota-policy)
-- [agentgateway's per-key budgets, the comparison point](https://webofmike.com/agentgateway-v16-cost-tracking/)
+- [agentgateway's token-based rate limits, the comparison point](https://agentgateway.dev/docs/standalone/latest/documentation/configuration/resiliency/rate-limits/)
