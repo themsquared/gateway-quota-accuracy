@@ -1,5 +1,7 @@
 # gateway-quota-accuracy
 
+> 📖 **Read the write-up:** [Admission vs Completion: How AI Gateways Charge Token Quotas](https://webofmike.com/admission-vs-completion-token-quotas/)
+
 Agent Router (formerly Envoy AI Gateway) [v1.3.0](https://github.com/theagentrouter/agent-router/releases/tag/v1.3.0) fixed an off-by-one in `QuotaPolicy`: admission used to charge one token up front, then the real usage on top, so a 28-token request deducted 29. v1.3.0 charges zero at admission and deducts exactly what the upstream reports when the response completes.
 
 This repo is a from-scratch reproduction of that fix, built on top of the Agent Router project's own quota e2e test fixtures (`tests/e2e/testdata/backend_quota_ratelimit.yaml` and the shared ratelimit/redis manifests, both copied near-verbatim and credited in the manifest headers — see [Credit](#credit)). It gives a fake upstream a `QuotaPolicy` of 100 tokens/hour, then drives three requests that each declare exactly how many tokens they used, and checks the gateway charges exactly what was declared, no more.
